@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from PIL import Image
 from torch.utils.data import Dataset
@@ -11,16 +11,16 @@ from torch.utils.data import Dataset
 
 @dataclass(frozen=True)
 class MathVQASample:
-    """One visual-math QA example.
+    """One visual-math QA example
 
     Attributes:
-        id: Stable example id.
-        image: PIL image in RGB mode.
-        question: User question without hidden answer.
-        options: Multiple-choice options, e.g. ["A) ...", "B) ..."].
-        answer: Gold answer, usually "A"/"B"/"C"/"D" for public toy data.
-        subject: Topic label, e.g. geometry/algebra/plots.
-        source: Dataset/source label.
+        id: Stable example id
+        image: PIL image in RGB mode
+        question: User question without hidden answer
+        options: Multiple-choice options, e.g. ["A) ...", "B) ..."]
+        answer: Gold answer, usually "A"/"B"/"C"/"D" for public toy data
+        subject: Topic label, e.g. geometry/algebra/plots
+        source: Dataset/source label
     """
 
     id: str
@@ -33,9 +33,13 @@ class MathVQASample:
 
 
 def load_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    """Load a jsonl file.
+    """Load a jsonl file
 
-    This helper is provided; you may use or replace it.
+    Args:
+        path: Path to a UTF-8 jsonl file
+
+    Returns:
+        Parsed rows as dictionaries
     """
     path = Path(path)
     rows: list[dict[str, Any]] = []
@@ -52,25 +56,17 @@ def load_jsonl(path: str | Path) -> list[dict[str, Any]]:
 
 
 def sanitize_question(text: str) -> str:
-    """Remove image/control tokens that must not appear in raw questions."""
+    """Remove image/control tokens that must not appear in raw questions"""
     for token in ("<image>", "<image_start>", "<image_end>"):
         text = text.replace(token, "")
     return " ".join(text.split())
 
 
 class MathVQADataset(Dataset[MathVQASample]):
-    """Dataset for manifest-based visual mathematical QA.
+    """Dataset for manifest-based visual mathematical QA
 
     Expected manifest fields:
         id, split, image, question, options, answer, subject, source(optional)
-
-    TODO for students:
-        - read manifest;
-        - filter by split;
-        - support max_samples;
-        - resolve image paths relative to manifest directory;
-        - open images as RGB PIL.Image;
-        - return MathVQASample.
     """
 
     def __init__(
@@ -84,14 +80,33 @@ class MathVQADataset(Dataset[MathVQASample]):
         self.split = split
         self.max_samples = max_samples
 
-        # TODO: implement loading/filtering.
-        # Hint: use load_jsonl(self.manifest_path).
-        raise NotImplementedError("Implement MathVQADataset.__init__")
+        if not self.manifest_path.exists():
+            raise FileNotFoundError(f"Manifest not found: {self.manifest_path}")
+
+        rows = [row for row in load_jsonl(self.manifest_path) if row.get("split") == split]
+        if max_samples is not None:
+            rows = rows[:max_samples]
+        self.rows = rows
 
     def __len__(self) -> int:
-        # TODO: return number of filtered rows.
-        raise NotImplementedError("Implement MathVQADataset.__len__")
+        return len(self.rows)
 
     def __getitem__(self, idx: int) -> MathVQASample:
-        # TODO: construct and return MathVQASample.
-        raise NotImplementedError("Implement MathVQADataset.__getitem__")
+        row = self.rows[idx]
+        image_path = self.root / str(row["image"])
+        with Image.open(image_path) as image:
+            rgb_image = image.convert("RGB").copy()
+
+        options = row.get("options") or []
+        if not isinstance(options, list):
+            raise ValueError(f"Sample {row.get('id', idx)} has invalid options")
+
+        return MathVQASample(
+            id=str(row.get("id", idx)),
+            image=rgb_image,
+            question=sanitize_question(str(row.get("question", ""))),
+            options=[str(option) for option in options],
+            answer=str(row.get("answer", "")).strip(),
+            subject=str(row.get("subject", "unknown")),
+            source=str(row.get("source", "unknown")),
+        )
